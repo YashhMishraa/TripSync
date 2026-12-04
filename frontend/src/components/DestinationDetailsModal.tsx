@@ -10,7 +10,7 @@ import {
   Utensils,
   Car,
 } from "lucide-react";
-import type { Destination } from "../data/destinations";
+import type { Destination } from "../types/destination";
 
 
 
@@ -76,10 +76,13 @@ function DestinationDetailsModal({ destination, onClose }: Props) {
         <div className="relative h-64 md:h-80">
 
           <img
-            src={destination.image}
-            alt={destination.name}
-            className="h-full w-full object-cover"
-          />
+              src={
+                destination.image ??
+                "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=900&q=85"
+              }
+              alt={destination.name}
+              className="h-full w-full object-cover"
+            />
 
           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/10" />
 
@@ -130,7 +133,9 @@ function DestinationDetailsModal({ destination, onClose }: Props) {
                 </p>
 
                 <p className="mt-1 text-sm font-semibold text-white">
-                  ₹{destination.budget.toLocaleString("en-IN")}
+                    {destination.budget !== null
+                      ? `₹${destination.budget.toLocaleString("en-IN")}`
+                      : "Not available"}
                 </p>
 
               </div>
@@ -144,7 +149,7 @@ function DestinationDetailsModal({ destination, onClose }: Props) {
                 </p>
 
                 <p className="mt-1 text-sm font-semibold text-white">
-                  {destination.duration}
+                  {destination.duration ?? "Not specified"}
                 </p>
 
               </div>
@@ -158,7 +163,9 @@ function DestinationDetailsModal({ destination, onClose }: Props) {
                 </p>
 
                 <p className="mt-1 text-sm font-semibold text-white">
-                  {destination.rating}/5
+                  {destination.rating !== null
+                    ? `${destination.rating}/5`
+                    : "Not rated"}
                 </p>
 
               </div>
@@ -274,9 +281,12 @@ function DestinationDetailsModal({ destination, onClose }: Props) {
 
                 const Icon = expense.icon;
 
-                const amount = Math.round(
-                  destination.budget * expense.percentage / 100
-                );
+                const amount =
+                  destination.budget !== null
+                    ? Math.round(
+                        destination.budget * expense.percentage / 100
+                      )
+                    : null;
 
                 return (
 
@@ -293,7 +303,9 @@ function DestinationDetailsModal({ destination, onClose }: Props) {
                       </span>
 
                       <span className="text-xs font-semibold text-white">
-                        ₹{amount.toLocaleString("en-IN")}
+                        {amount !== null
+                          ? `₹${amount.toLocaleString("en-IN")}`
+                          : "Not available"}
                       </span>
 
                     </div>

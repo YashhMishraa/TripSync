@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   MapPin,
@@ -7,83 +7,117 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
-import Card from "./ui/Card";
 
-import { destinations } from "../data/destinations";
-import { useFavorites } from "../hooks/useFavorites";
+import Card from "./ui/Card";
 import SectionHeading from "./SectionHeading";
 
-
-// Featured destinations for the dashboard carousel
-
-const featuredDestinationIds = [
-  "kamikochi",
-  "bali",
-  "swiss-alps",
-  "jaipur",
-];
+import { fetchDestinations } from "../services/destination.service";
+import type { Destination } from "../types/destination";
+import { useFavorites } from "../hooks/useFavorites";
 
 function FeaturedDestination() {
-
   const [activeIndex, setActiveIndex] = useState(0);
+
+  const [destinations, setDestinations] = useState<Destination[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const { isFavorite, toggleFavorite } = useFavorites();
 
-  // Retrieve destinations from the shared catalogue
+  // Fetch destinations from PostgreSQL
+  useEffect(() => {
+    let isActive = true;
 
-  const featuredDestinations = featuredDestinationIds.flatMap(
-    (favoriteId) => {
-      const destination = destinations.find(
-        (item) => item.favoriteId === favoriteId
-      );
+    async function loadDestinations() {
+      try {
+        setIsLoading(true);
+        setLoadError("");
 
-      return destination ? [destination] : [];
+        const response = await fetchDestinations();
+
+        if (isActive) {
+          setDestinations(response);
+          setActiveIndex(0);
+        }
+      } catch (error) {
+        console.error("Unable to load featured destinations:", error);
+
+        if (isActive) {
+          setLoadError("Unable to load destinations. Please try again.");
+        }
+      } finally {
+        if (isActive) {
+          setIsLoading(false);
+        }
+      }
     }
-  );
 
-  const currentDestination = featuredDestinations[activeIndex];
+    loadDestinations();
+
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
+  // Loading state
+  if (isLoading) {
+    return (
+      <Card variant="glass" padding="none">
+        <div className="flex min-h-64 items-center justify-center text-sm text-white/60">
+          Loading featured destinations...
+        </div>
+      </Card>
+    );
+  }
+
+  // Error state
+  if (loadError || destinations.length === 0) {
+    return (
+      <Card variant="glass" padding="none">
+        <div className="flex min-h-64 items-center justify-center p-6 text-center text-sm text-white/60">
+          {loadError || "No destinations available."}
+        </div>
+      </Card>
+    );
+  }
+
+  const currentDestination = destinations[activeIndex];
 
   if (!currentDestination) return null;
 
-  const destinationIsFavorite = isFavorite(
-    currentDestination.favoriteId
-  );
+  const destinationIsFavorite = isFavorite(currentDestination.id);
 
   // Next destination
-
   const nextDestination = () => {
     setActiveIndex(
-      (previous) =>
-        (previous + 1) % featuredDestinations.length
+      (previous) => (previous + 1) % destinations.length
     );
   };
 
   // Previous destination
-
   const previousDestination = () => {
     setActiveIndex(
       (previous) =>
-        (previous - 1 + featuredDestinations.length) %
-        featuredDestinations.length
+        (previous - 1 + destinations.length) % destinations.length
     );
   };
 
   return (
-
     <Card
-        variant="glass"
-        padding="none"
-        className="relative overflow-hidden"
-      >
-
+      variant="glass"
+      padding="none"
+      className="relative overflow-hidden"
+    >
       {/* Destination Image */}
 
-      <img
-        key={currentDestination.favoriteId}
-        src={currentDestination.image}
-        alt={currentDestination.name}
-        className="absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-105"
-      />
+      {currentDestination.image && (
+        <img
+          key={currentDestination.id}
+          src={currentDestination.image}
+          alt={currentDestination.name}
+          className="absolute inset-0 h-full w-full object-cover transition duration-700"
+        />
+      )}
 
       {/* Dark Overlay */}
 
@@ -132,12 +166,12 @@ function FeaturedDestination() {
           <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
 
             <SectionHeading
-                title="Featured Destination"
-                subtitle="Discover your next unforgettable adventure"
-              />
+              title="Featured Destination"
+              subtitle="Discover your next unforgettable adventure"
+            />
 
             <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs text-white/80">
-              {currentDestination.bestFor}
+              {currentDestination.bestFor || "Explore and discover"}
             </span>
 
           </div>
@@ -159,7 +193,7 @@ function FeaturedDestination() {
             />
 
             <span className="font-semibold">
-              {currentDestination.rating}
+              {currentDestination.rating ?? "N/A"}
             </span>
 
             <span className="text-white/60">
@@ -175,7 +209,7 @@ function FeaturedDestination() {
         <button
           type="button"
           onClick={() =>
-            toggleFavorite(currentDestination.favoriteId)
+            toggleFavorite(currentDestination.id)
           }
           aria-label={
             destinationIsFavorite
@@ -207,10 +241,10 @@ function FeaturedDestination() {
 
       <div className="absolute bottom-6 right-20 flex items-center gap-2 md:right-28">
 
-        {featuredDestinations.map((destination, index) => (
+        {destinations.map((destination, index) => (
 
           <button
-            key={destination.favoriteId}
+            key={destination.id}
             type="button"
             aria-label={`Show ${destination.name}`}
             aria-current={

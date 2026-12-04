@@ -8,71 +8,126 @@ import {
   type ReactElement,
 } from "react";
 
-const STORAGE_KEY = "tripsync-favorites";
+import { useNavigate } from "react-router";
+
+import { useAuth } from "../context/AuthContext";
+
+import {
+  fetchFavorites,
+  addFavorite,
+  removeFavorite,
+} from "../services/favorite.service";
 
 type FavoritesContextType = {
   favorites: string[];
-  toggleFavorite: (id: string) => void;
+  toggleFavorite: (id: string) => Promise<void>;
   isFavorite: (id: string) => boolean;
+  isLoading: boolean;
+  error: string | null;
 };
 
 const FavoritesContext = createContext<
   FavoritesContextType | undefined
 >(undefined);
 
-function getSavedFavorites(): string[] {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-
-    if (!saved) return [];
-
-    const parsed: unknown = JSON.parse(saved);
-
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (item): item is string => typeof item === "string"
-        )
-      : [];
-  } catch {
-    return [];
-  }
-}
-
 export function FavoritesProvider({
   children,
 }: {
   children: ReactNode;
 }): ReactElement {
+  const navigate = useNavigate();
 
-  const [favorites, setFavorites] = useState<string[]>(
-    getSavedFavorites
+  const { user, isLoading: authLoading } = useAuth();
+
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const userId = user?.id;
+
+  // Load favorites whenever the authenticated user changes
+  useEffect(() => {
+    let isActive = true;
+
+    const loadFavorites = async () => {
+      if (authLoading) return;
+
+      if (!userId) {
+        setFavorites([]);
+        setError(null);
+        setIsLoading(false);
+        return;
+      }
+
+      try {
+        setIsLoading(true);
+        setError(null);
+
+        const data = await fetchFavorites();
+
+        if (isActive) {
+          setFavorites(data.map((destination) => destination.id));
+        }
+      } catch (err) {
+        console.error("Unable to load favorites:", err);
+
+        if (isActive) {
+          setFavorites([]);
+          setError("Unable to load your favorites.");
+        }
+      } finally {
+        if (isActive) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void loadFavorites();
+
+    return () => {
+      isActive = false;
+    };
+  }, [userId, authLoading]);
+
+  // Add or remove a favorite
+  const toggleFavorite = useCallback(
+    async (id: string) => {
+      if (!userId) {
+        navigate("/login");
+        return;
+      }
+
+      try {
+        setError(null);
+
+        if (favorites.includes(id)) {
+          await removeFavorite(id);
+
+          setFavorites((previous) =>
+            previous.filter((item) => item !== id)
+          );
+        } else {
+          await addFavorite(id);
+
+          setFavorites((previous) =>
+            previous.includes(id)
+              ? previous
+              : [...previous, id]
+          );
+        }
+      } catch (err) {
+        console.error("Unable to update favorite:", err);
+        setError("Unable to update favorites. Please try again.");
+      }
+    },
+    [favorites, userId, navigate]
   );
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(favorites)
-      );
-    } catch {
-      console.error("Unable to save favorites.");
-    }
-  }, [favorites]);
-
-  const toggleFavorite = useCallback((id: string) => {
-    setFavorites((previous) =>
-      previous.includes(id)
-        ? previous.filter((item) => item !== id)
-        : [...previous, id]
-    );
-  }, []);
-
+  // Check whether a destination is a favorite
   const isFavorite = useCallback(
     (id: string) => favorites.includes(id),
     [favorites]
   );
-
-  // Important: Return the Context Provider JSX
 
   return (
     <FavoritesContext.Provider
@@ -80,6 +135,8 @@ export function FavoritesProvider({
         favorites,
         toggleFavorite,
         isFavorite,
+        isLoading,
+        error,
       }}
     >
       {children}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { destinations } from "../data/destinations";
+import { fetchDestinations } from "../services/destination.service";
+import type { Destination } from "../types/destination";
 import {
   ArrowLeftRight,
   CalendarDays,
@@ -18,70 +19,120 @@ import Card from "../components/ui/Card";
 const COMPARE_STORAGE_KEY = "tripsync-compare-destinations";
 
 function CompareDestinations() {
-  const [selectedIds, setSelectedIds] = useState<number[]>(() => {
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
-  try {
-    const saved = localStorage.getItem(COMPARE_STORAGE_KEY);
-
-    if (saved === null) return [1, 2];
-
-    const names: unknown = JSON.parse(saved);
-
-    if (!Array.isArray(names)) return [1, 2];
-
-    return destinations
-      .filter((destination) => names.includes(destination.name))
-      .map((destination) => destination.id);
-
-  } catch {
-    return [1, 2];
-  }
-
-});
   const [limitMessage, setLimitMessage] = useState("");
+  const [destinations, setDestinations] = useState<Destination[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
+  // Fetch destinations from PostgreSQL
   useEffect(() => {
+    let isActive = true;
 
-  const selectedNames = destinations
-    .filter((destination) => selectedIds.includes(destination.id))
-    .map((destination) => destination.name);
+    async function loadDestinations() {
+      try {
+        setIsLoading(true);
+        setLoadError("");
 
-  localStorage.setItem(
-    COMPARE_STORAGE_KEY,
-    JSON.stringify(selectedNames)
-  );
+        const response = await fetchDestinations();
 
-}, [selectedIds]);
+        if (!isActive) return;
+
+        setDestinations(response);
+
+        const saved = localStorage.getItem(COMPARE_STORAGE_KEY);
+
+        if (saved) {
+          const savedNames: unknown = JSON.parse(saved);
+
+          if (Array.isArray(savedNames)) {
+            const restoredIds = response
+              .filter((destination) =>
+                savedNames.includes(destination.name)
+              )
+              .map((destination) => destination.id);
+
+            setSelectedIds(restoredIds.slice(0, 3));
+          } else {
+            setSelectedIds(response.slice(0, 2).map((item) => item.id));
+          }
+        } else {
+          setSelectedIds(response.slice(0, 2).map((item) => item.id));
+        }
+      } catch (error) {
+        console.error("Unable to fetch destinations:", error);
+
+        if (isActive) {
+          setLoadError("Unable to load destinations. Please try again.");
+        }
+      } finally {
+        if (isActive) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    loadDestinations();
+
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (destinations.length === 0) return;
+
+    const selectedNames = destinations
+      .filter((destination) => selectedIds.includes(destination.id))
+      .map((destination) => destination.name);
+
+    localStorage.setItem(
+      COMPARE_STORAGE_KEY,
+      JSON.stringify(selectedNames)
+    );
+  }, [selectedIds, destinations]);
 
   const selectedDestinations = destinations.filter((destination) =>
     selectedIds.includes(destination.id)
   );
 
-  const lowestBudget =
-      selectedDestinations.length > 0
-        ? Math.min(
-            ...selectedDestinations.map((destination) => destination.budget)
-          )
-        : 0;
+      const budgetValues = selectedDestinations
+      .map((destination) => destination.budget)
+      .filter(
+        (value): value is number =>
+          typeof value === "number" && Number.isFinite(value)
+      );
+
+    const ratingValues = selectedDestinations
+      .map((destination) => destination.rating)
+      .filter(
+        (value): value is number =>
+          typeof value === "number" && Number.isFinite(value)
+      );
+
+    const lowestBudget =
+      budgetValues.length > 0
+        ? Math.min(...budgetValues)
+        : null;
 
     const highestBudget =
-      selectedDestinations.length > 0
-        ? Math.max(
-            ...selectedDestinations.map((destination) => destination.budget)
-          )
-        : 0;
+      budgetValues.length > 0
+        ? Math.max(...budgetValues)
+        : null;
 
     const highestRating =
-      selectedDestinations.length > 0
-        ? Math.max(
-            ...selectedDestinations.map((destination) => destination.rating)
-          )
-        : 0;
+      ratingValues.length > 0
+        ? Math.max(...ratingValues)
+        : null;;
 
-  const toggleDestination = (id: number) => {
+    const toggleDestination = (id: string) => {
     setLimitMessage("");
 
     if (selectedIds.includes(id)) {
-      setSelectedIds((previous) => previous.filter((item) => item !== id));
+      setSelectedIds((previous) =>
+        previous.filter((item) => item !== id)
+      );
       return;
     }
 
@@ -114,6 +165,18 @@ function CompareDestinations() {
         </p>
 
       </div>
+
+      {isLoading && (
+          <p className="mb-5 text-sm text-white/60">
+            Loading destinations...
+          </p>
+        )}
+
+        {loadError && (
+          <p className="mb-5 text-sm text-red-400" role="alert">
+            {loadError}
+          </p>
+        )}
 
       {/* Destination Selection */}
 
@@ -166,7 +229,7 @@ function CompareDestinations() {
                 <div className="relative h-40 overflow-hidden">
 
                   <img
-                    src={destination.image}
+                    src={destination.image ?? undefined}
                     alt={destination.name}
                     loading="lazy"
                     className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
@@ -208,7 +271,9 @@ function CompareDestinations() {
                   <div className="mt-3 flex items-center justify-between">
 
                     <span className="text-sm font-semibold text-orange-300">
-                      ₹{destination.budget.toLocaleString("en-IN")}
+                      {destination.budget !== null
+                        ? `₹${destination.budget.toLocaleString("en-IN")}`
+                        : "Not available"}
                     </span>
 
                     <span className="flex items-center gap-1 text-xs text-white/70">
@@ -263,18 +328,20 @@ function CompareDestinations() {
                     </p>
 
                     <h3 className="mt-1 text-lg font-semibold text-white">
-                      {
-                        selectedDestinations.find(
-                          (destination) => destination.budget === lowestBudget
-                        )?.name
-                      }
+                      {lowestBudget !== null
+                        ? selectedDestinations.find(
+                            (destination) => destination.budget === lowestBudget
+                          )?.name ?? "Not available"
+                      : "Budget unavailable"}
                     </h3>
                   </div>
 
                 </div>
 
                 <p className="mt-4 text-2xl font-bold text-emerald-300">
-                  ₹{lowestBudget.toLocaleString("en-IN")}
+                    {lowestBudget !== null
+                    ? `₹${lowestBudget.toLocaleString("en-IN")}`
+                    : "—"}
                 </p>
 
                 <p className="mt-1 text-xs text-white/50">
@@ -406,7 +473,7 @@ function CompareDestinations() {
                       {/* Destination Image */}
 
                       <img
-                        src={destination.image}
+                        src={destination.image ?? undefined}
                         alt={destination.name}
                         className="h-14 w-14 shrink-0 rounded-xl object-cover"
                       />
@@ -470,9 +537,13 @@ function CompareDestinations() {
 
                       {selectedDestinations.map((destination) => {
 
-                        const isLowest = destination.budget === lowestBudget;
+                        const isLowest =
+                          destination.budget !== null &&
+                          destination.budget === lowestBudget;
 
                         const budgetWidth =
+                          destination.budget !== null &&
+                          highestBudget !== null &&
                           highestBudget > 0
                             ? (destination.budget / highestBudget) * 100
                             : 0;
@@ -488,7 +559,9 @@ function CompareDestinations() {
                               <span className={`text-base font-bold ${
                                 isLowest ? "text-emerald-300" : "text-white"
                               }`}>
-                                ₹{destination.budget.toLocaleString("en-IN")}
+                                {destination.budget !== null
+                                  ? `₹${destination.budget.toLocaleString("en-IN")}`
+                                  : "Budget unavailable"}
                               </span>
 
                               {isLowest && (
@@ -588,10 +661,14 @@ function CompareDestinations() {
                             : "text-white"
                         }`}
                       >
-                        ★ {destination.rating}/5
+                        {destination.rating !== null
+                        ? `★ ${destination.rating}/5`
+                        : "Not rated"}
                       </span>
 
-                      {destination.rating === highestRating && (
+                      { destination.rating !== null &&
+                        highestRating !== null &&
+                        destination.rating === highestRating && (
 
                         <span className="ml-2 text-[10px] text-orange-300">
                           Top rated

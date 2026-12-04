@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useAuth } from "../context/AuthContext";
 
 import {
   NavLink,
@@ -14,14 +15,19 @@ import {
   ChevronDown,
   Compass,
   LayoutDashboard,
+  LogIn,
+  LogOut,
   Menu,
   Mountain,
   Search,
   Settings,
+  UserPlus,
   UserRound,
   X,
 } from "lucide-react";
 
+
+// Navigation items
 const navItems = [
   { name: "Dashboard", icon: LayoutDashboard, path: "/" },
   { name: "Explore", icon: Compass, path: "/explore" },
@@ -30,6 +36,7 @@ const navItems = [
   { name: "My Trips", icon: Briefcase, path: "/my-trips" },
 ];
 
+// Search destinations
 const searchDestinations = [
   "Bali",
   "Manali",
@@ -41,8 +48,10 @@ const searchDestinations = [
   "Rishikesh",
 ];
 
+// Panel types
 type Panel = "notifications" | "profile" | "settings" | null;
 
+// Notification type
 type Notification = {
   id: number;
   title: string;
@@ -51,15 +60,26 @@ type Notification = {
   read: boolean;
 };
 
+// Navbar props
 type NavbarProps = {
   reduceMotion: boolean;
   onReduceMotionChange: (value: boolean) => void;
 };
+
+// Main Navbar component
 function Navbar({
   reduceMotion,
   onReduceMotionChange,
-  }: NavbarProps) {
+}: NavbarProps) {
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
+
+  // Hide protected navigation links for guests
+  const visibleNavItems = navItems.filter(
+    (item) =>
+      Boolean(user) ||
+      (item.path !== "/plan-trip" && item.path !== "/my-trips")
+  );
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -166,6 +186,13 @@ function Navbar({
     setActivePanel(null);
     setMenuOpen(false);
   };
+  const handleLogout = () => {
+    logout();
+
+    closeMenus();
+
+    navigate("/login", { replace: true });
+  };
 
   return (
     <header className="relative z-40 border-b border-white/15 px-5 py-4 text-white md:px-8">
@@ -192,7 +219,7 @@ function Navbar({
 
         <nav className="hidden items-center gap-2 xl:flex">
 
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
 
             return (
@@ -433,9 +460,34 @@ function Navbar({
 
           </div>
 
-          {/* Profile */}
+          {/* Authentication Buttons for Guests */}
 
-          <div className="relative hidden sm:block">
+            {!user && (
+              <div className="hidden items-center gap-2 sm:flex">
+
+                <button
+                  type="button"
+                  onClick={() => navigate("/login")}
+                  className="rounded-full border border-white/25 px-4 py-2 text-sm font-medium text-white transition hover:bg-white/10"
+                >
+                  Login
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigate("/register")}
+                  className="rounded-full bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-orange-600"
+                >
+                  Sign Up
+                </button>
+
+              </div>
+            )}
+
+            {/* Profile */}
+
+            {user && (
+              <div className="relative hidden sm:block">
 
             <button
               type="button"
@@ -460,14 +512,26 @@ function Navbar({
                 <div className="border-b border-white/10 pb-4">
 
                   <p className="font-semibold">
-                    TripSync Traveler
+                    {user?.name || "Traveler"}
                   </p>
 
-                  <p className="mt-1 text-xs text-white/50">
-                    Demo Profile
+                  <p className="mt-1 truncate text-xs text-white/50">
+                    {user?.email || ""}
                   </p>
 
                 </div>
+
+                <button
+                    type="button"
+                    onClick={() => {
+                      navigate("/profile");
+                      closeMenus();
+                    }}
+                    className="mt-3 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm text-white/80 transition hover:bg-white/10"
+                  >
+                    <UserRound size={17} />
+                    My Profile
+                  </button>
 
                 <button
                   type="button"
@@ -502,11 +566,21 @@ function Navbar({
                   Settings
                 </button>
 
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm text-red-300 transition hover:bg-red-500/10"
+                >
+                  <LogOut size={17} />
+                  Logout
+                </button>
+
               </div>
 
             )}
 
           </div>
+          )}
 
           {/* Mobile Menu */}
 
@@ -596,7 +670,7 @@ function Navbar({
 
         <nav className="mt-4 grid gap-2 border-t border-white/15 pt-4 xl:hidden">
 
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
 
             return (
@@ -618,6 +692,42 @@ function Navbar({
               </NavLink>
             );
           })}
+          {user ? (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-red-300 transition hover:bg-red-500/10"
+              >
+                <LogOut size={18} />
+                Logout
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeMenus();
+                    navigate("/login");
+                  }}
+                  className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-white/80 transition hover:bg-white/10"
+                >
+                  <LogIn size={18} />
+                  Login
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeMenus();
+                    navigate("/register");
+                  }}
+                  className="flex items-center gap-3 rounded-xl bg-orange-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-orange-600"
+                >
+                  <UserPlus size={18} />
+                  Sign Up
+                </button>
+              </>
+            )}
 
         </nav>
 

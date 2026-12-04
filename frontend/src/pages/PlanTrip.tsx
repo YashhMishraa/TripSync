@@ -1,14 +1,12 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import type { Trip } from "../types/trip";
-import { addTrip } from "../utils/tripStorage";
+import { createTrip } from "../services/trip.service";
 import PageHeader from "../components/PageHeader";
-import {
-  destinations,
-  type Destination,
-} from "../data/destinations";
+import type { Destination } from "../types/destination";
+import { fetchDestinations } from "../services/destination.service";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+
 
 
 import {
@@ -66,6 +64,27 @@ type GeneratedPlan = {
 function PlanTrip() {
 
   const [departureCity, setDepartureCity] = useState("");
+  const [destinations, setDestinations] = useState<Destination[]>([]);
+  const [isLoadingDestinations, setIsLoadingDestinations] = useState(true);
+
+  useEffect(() => {
+    const loadDestinations = async () => {
+      try {
+        setIsLoadingDestinations(true);
+
+        const data = await fetchDestinations();
+        setDestinations(data);
+      } catch (error) {
+        console.error("Failed to load destinations:", error);
+        setError("Unable to load destinations. Please try again.");
+      } finally {
+        setIsLoadingDestinations(false);
+      }
+    };
+
+    loadDestinations();
+  }, []);
+
   const [destinationType, setDestinationType] = useState("Any");
   const [budget, setBudget] = useState("30000");
   const [duration, setDuration] = useState("3-5 days");
@@ -107,6 +126,16 @@ const [savedPlanKey, setSavedPlanKey] = useState("");
     event.preventDefault();
     setError("");
     setGeneratedPlan(null);
+
+    if (isLoadingDestinations) {
+      setError("Please wait while destinations are loading.");
+      return;
+    }
+
+    if (destinations.length === 0) {
+      setError("No destinations are currently available. Please try again later.");
+      return;
+    }
 
     const totalBudget = Number(budget);
     const travelerCount = Number(travelers);
@@ -172,32 +201,44 @@ const [savedPlanKey, setSavedPlanKey] = useState("");
     }
 
     const affordableDestinations = availableDestinations.filter(
-      (destination) =>
-        destination.budget * travelerCount <= totalBudget
+    (destination) =>
+      typeof destination.budget === "number" &&
+      Number.isFinite(destination.budget) &&
+      destination.budget * travelerCount <= totalBudget
+  );
+
+  if (affordableDestinations.length === 0) {
+    setError(
+      "No destinations match your budget. Please increase your budget or reduce the number of travellers."
     );
+    return;
+  }
 
-    if (affordableDestinations.length === 0) {
-      setError(
-        "No destinations match your budget. Please increase your budget or reduce the number of travellers."
-      );
-      return;
-    }
+  const destination = affordableDestinations[0];
 
-    const destination = affordableDestinations[0];
+  const destinationBudget = destination.budget;
 
-    const estimatedBudget = destination.budget * travelerCount;
+  if (
+    typeof destinationBudget !== "number" ||
+    !Number.isFinite(destinationBudget)
+  ) {
+    setError("The selected destination has an invalid budget.");
+    return;
+  }
 
-    const days = getDayCount();
+  const estimatedBudget = destinationBudget * travelerCount;
 
-    const itinerary = Array.from(
-      { length: days },
-      (_, index) =>
-        `Day ${index + 1}: ${
-          index === 0
-            ? "Arrival and local exploration"
-            : itineraryActivities[index % itineraryActivities.length]
-        }`
-    );
+  const days = getDayCount();
+
+  const itinerary = Array.from(
+    { length: days },
+    (_, index) =>
+      `Day ${index + 1}: ${
+        index === 0
+          ? "Arrival and local exploration"
+          : itineraryActivities[index % itineraryActivities.length]
+      }`
+  );
 
     setGeneratedPlan({
       destination,
@@ -208,64 +249,81 @@ const [savedPlanKey, setSavedPlanKey] = useState("");
       itinerary,
     });
   };
-  const saveGeneratedPlan = () => {
+    const saveGeneratedPlan = async () => {
     if (!generatedPlan) return;
 
     const planKey = [
-    generatedPlan.destination.name,
-    startDate,
-    generatedPlan.travelers,
-    generatedPlan.userBudget,
-    duration,
+      generatedPlan.destination.name,
+      startDate,
+      generatedPlan.travelers,
+      generatedPlan.userBudget,
+      duration,
     ].join("-");
 
     if (savedPlanKey === planKey) {
       return;
     }
 
-    const newTrip: Trip = {
-      id: Date.now(),
+    try {
+      setSaveMessage("Saving your trip...");
 
-      name: `${generatedPlan.destination.name} Trip`,
+      // Calculate the end date
+      let endDate: string | null = null;
 
-      country: generatedPlan.destination.country,
+      if (startDate) {
+        const date = new Date(`${startDate}T00:00:00`);
 
-      status: startDate ? "Upcoming" : "Saved",
+        date.setDate(date.getDate() + generatedPlan.days - 1);
 
-      startDate: startDate
-        ? new Date(`${startDate}T00:00:00`).toLocaleDateString("en-IN", {
-            day: "numeric",
-            month: "short",
-            year: "numeric",
-          })
-        : "Date not selected",
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, "0");
+        const day = String(date.getDate()).padStart(2, "0");
 
-      duration: duration,
+        endDate = `${year}-${month}-${day}`;
+      }
 
-      travelers: generatedPlan.travelers,
+      // Save trip to PostgreSQL
+      await createTrip({
+        title: `${generatedPlan.destination.name} Trip`,
 
-      budget: generatedPlan.estimatedBudget,
+        destination: generatedPlan.destination.name,
 
-      budgetLimit: generatedPlan.userBudget,
+        country: generatedPlan.destination.country,
 
-      
+        departureCity: departureCity,
+
+        startDate: startDate || null,
+
+        endDate: endDate,
+
+        duration: duration,
+
+        travelers: generatedPlan.travelers,
+
+        budget: generatedPlan.estimatedBudget,
+
+        budgetLimit: generatedPlan.userBudget,
+
         image: generatedPlan.destination.image,
 
-      activities: generatedPlan.destination.activities,
+        activities: generatedPlan.destination.activities,
 
-      itinerary: generatedPlan.itinerary,
-    };
+        itineraryText: generatedPlan.itinerary,
 
-    try {
-  addTrip(newTrip);
+        status: startDate ? "UPCOMING" : "PLANNING",
+      });
 
-  setSavedPlanKey(planKey);
+      setSavedPlanKey(planKey);
 
-  setSaveMessage("Your trip has been saved successfully!");
+      setSaveMessage("Your trip has been saved successfully!");
 
-} catch {
-  setSaveMessage("Unable to save your trip. Please try again.");
-}
+    } catch (error) {
+      console.error("Save trip error:", error);
+
+      setSaveMessage(
+        "Unable to save your trip. Please try again."
+      );
+    }
   };
 
   return (
@@ -655,7 +713,7 @@ const [savedPlanKey, setSavedPlanKey] = useState("");
                   <div className="relative mb-5 h-44 overflow-hidden rounded-2xl">
 
                     <img
-                      src={generatedPlan.destination.image}
+                      src={generatedPlan.destination.image ?? undefined}
                       alt={generatedPlan.destination.name}
                       className="h-full w-full object-cover"
                     />

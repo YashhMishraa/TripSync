@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
-import useLocalStorageState from "../hooks/useLocalStorageState";
+import { useFavorites } from "../hooks/useFavorites";
 import PageHeader from "../components/PageHeader";
 import DestinationDetailsModal from "../components/DestinationDetailsModal";
 
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 
-import {
-  destinations,
-  type Destination,
-} from "../data/destinations";
+import type { Destination } from "../types/destination";
+import { fetchDestinations } from "../services/destination.service";
 
 import {
   Search,
@@ -39,6 +37,7 @@ type SortOption = "recommended" | "budget-low" | "rating-high";
 
 function Explore() {
     const navigate = useNavigate();
+    const { favorites, toggleFavorite } = useFavorites();
 
   const [compareNames, setCompareNames] = useState<string[]>(() => {
     try {
@@ -65,18 +64,61 @@ function Explore() {
 
   const [search, setSearch] = useState(queryFromUrl);
 
+  // Destinations fetched from the backend
+const [destinations, setDestinations] = useState<Destination[]>([]);
+
+// Loading state
+const [isLoading, setIsLoading] = useState(true);
+
+// Error state
+const [loadError, setLoadError] = useState("");
+
   useEffect(() => {
     setSearch(queryFromUrl);
   }, [queryFromUrl]);
+
+// Fetch destinations from the backend
+useEffect(() => {
+  let isActive = true;
+
+  const loadDestinations = async () => {
+    try {
+      setIsLoading(true);
+      setLoadError("");
+
+      const data = await fetchDestinations();
+
+      if (isActive) {
+        setDestinations(data);
+      }
+    } catch (error) {
+      console.error("Unable to fetch destinations:", error);
+
+      if (isActive) {
+        setLoadError(
+          "Unable to load destinations. Please try again later."
+        );
+      }
+    } finally {
+      if (isActive) {
+        setIsLoading(false);
+      }
+    }
+  };
+
+  void loadDestinations();
+
+  return () => {
+    isActive = false;
+  };
+}, []);
+
     const [category, setCategory] = useState<Category>("All");
     const [sortBy, setSortBy] = useState<SortOption>("recommended");
     const [budgetFilter, setBudgetFilter] = useState("all");
 
 const [durationFilter, setDurationFilter] = useState("all");
-    const [favorites, setFavorites] = useLocalStorageState<number[]>(
-      "tripsync-explore-favorites",
-        [1, 3]
-  );
+    
   const [selectedDestination, setSelectedDestination] =
   useState<Destination | null>(null);
 
@@ -135,27 +177,32 @@ const openComparison = () => {
 
         // Budget Filter
 
-        let matchesBudget = true;
+          let matchesBudget = true;
 
-        if (budgetFilter === "under-20000") {
-          matchesBudget = destination.budget < 20000;
-        }
+          if (budgetFilter === "under-20000") {
+            matchesBudget =
+              destination.budget !== null &&
+              destination.budget < 20000;
+          }
 
-        if (budgetFilter === "20000-50000") {
-          matchesBudget =
-            destination.budget >= 20000 &&
-            destination.budget <= 50000;
-        }
+          if (budgetFilter === "20000-50000") {
+            matchesBudget =
+              destination.budget !== null &&
+              destination.budget >= 20000 &&
+              destination.budget <= 50000;
+          }
 
-        if (budgetFilter === "above-50000") {
-          matchesBudget = destination.budget > 50000;
-        }
+          if (budgetFilter === "above-50000") {
+            matchesBudget =
+              destination.budget !== null &&
+              destination.budget > 50000;
+          }
 
         // Duration Filter
 
         const minimumDays = Number(
-          destination.duration.match(/\d+/)?.[0] ?? 0
-        );
+              destination.duration?.match(/\d+/)?.[0] ?? 0
+            );
 
         let matchesDuration = true;
 
@@ -176,15 +223,22 @@ const openComparison = () => {
     });
 
     if (sortBy === "budget-low") {
-      results.sort((a, b) => a.budget - b.budget);
+      results.sort(
+        (a, b) =>
+          (a.budget ?? Infinity) - (b.budget ?? Infinity)
+      );
     }
 
     if (sortBy === "rating-high") {
-      results.sort((a, b) => b.rating - a.rating);
+      results.sort(
+        (a, b) =>
+          (b.rating ?? -Infinity) - (a.rating ?? -Infinity)
+      );
     }
 
     return results;
       }, [
+      destinations,
       search,
       category,
       sortBy,
@@ -192,15 +246,6 @@ const openComparison = () => {
       durationFilter,
     ]);
 
-  // Toggle favorite destinations
-
-  const toggleFavorite = (id: number) => {
-    setFavorites((previous) =>
-      previous.includes(id)
-        ? previous.filter((item) => item !== id)
-        : [...previous, id]
-    );
-  };
 
   return (
     <div className="p-4 md:p-7">
@@ -401,7 +446,19 @@ const openComparison = () => {
 
       {/* Destination Cards */}
 
-      {filteredDestinations.length > 0 ? (
+      {isLoading ? (
+          <div className="rounded-2xl border border-white/15 bg-white/5 p-10 text-center">
+            <p className="text-sm text-white/70">
+              Loading destinations...
+            </p>
+          </div>
+        ) : loadError ? (
+          <div className="rounded-2xl border border-red-400/20 bg-red-500/10 p-10 text-center">
+            <p className="text-sm text-red-300">
+              {loadError}
+            </p>
+          </div>
+        ) : filteredDestinations.length > 0 ? (
 
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
 
@@ -415,6 +472,7 @@ const openComparison = () => {
               return (
 
               <Card
+                  key={destination.id}
                   variant="glass"
                   padding="none"
                   className="group overflow-hidden transition duration-300 hover:-translate-y-1"
@@ -425,7 +483,10 @@ const openComparison = () => {
                 <div className="relative h-52 overflow-hidden">
 
                   <img
-                    src={destination.image}
+                    src={
+                          destination.image ??
+                          "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=900&q=85"
+                        }
                     alt={destination.name}
                     loading="lazy"
                     className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
@@ -443,7 +504,7 @@ const openComparison = () => {
 
                   <button
                     type="button"
-                    onClick={() => toggleFavorite(destination.id)}
+                    onClick={() => void toggleFavorite(destination.id)}
                     aria-label={
                       isFavorite
                         ? "Remove from favorites"
@@ -484,7 +545,7 @@ const openComparison = () => {
 
                       <Star size={15} fill="currentColor" />
 
-                      {destination.rating}
+                      {destination.rating ?? "Not rated"}
 
                     </div>
 
@@ -502,7 +563,9 @@ const openComparison = () => {
                       </p>
 
                       <p className="mt-1 font-semibold text-orange-300">
-                        ₹{destination.budget.toLocaleString("en-IN")}
+                        {destination.budget !== null
+                          ? `₹${destination.budget.toLocaleString("en-IN")}`
+                          : "Not available"}
                       </p>
                     </div>
 
@@ -512,7 +575,7 @@ const openComparison = () => {
                             </p>
 
                             <p className="mt-1 text-sm text-white/80">
-                              {destination.duration}
+                              {destination.duration ?? "Not specified"}
                             </p>
                         </div>
                         </div>
@@ -524,31 +587,32 @@ const openComparison = () => {
 
                           <div className="mt-auto grid grid-cols-2 gap-2 pt-5">
 
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => setSelectedDestination(destination)}
-                            >
-                              View Details
-                            </Button>
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => setSelectedDestination(destination)}
+                              >
+                                View Details
+                              </Button>
 
-                            <button
-                              type="button"
-                              onClick={() => toggleCompare(destination.name)}
-                              aria-pressed={isSelectedForCompare}
-                              className={`flex items-center justify-center gap-2 rounded-xl border py-3 text-xs font-medium transition ${
-                                isSelectedForCompare
-                                  ? "border-orange-400 bg-orange-500/20 text-orange-300"
-                                  : "border-white/20 text-white/80 hover:border-orange-400 hover:text-orange-300"
-                              }`}
-                            >
-                              {isSelectedForCompare ? <Check size={15} /> : <ArrowLeftRight size={15} />}
+                              <button
+                                type="button"
+                                onClick={() => toggleCompare(destination.name)}
+                                aria-pressed={isSelectedForCompare}
+                                className={`flex items-center justify-center gap-2 rounded-xl border py-3 text-xs font-medium transition ${
+                                  isSelectedForCompare
+                                    ? "border-orange-400 bg-orange-500/20 text-orange-300"
+                                    : "border-white/20 text-white/80 hover:border-orange-400 hover:text-orange-300"
+                                }`}
+                              >
+                                {isSelectedForCompare
+                                  ? <Check size={15} />
+                                  : <ArrowLeftRight size={15} />}
 
-                              {isSelectedForCompare ? "Added" : "Compare"}
+                                {isSelectedForCompare ? "Added" : "Compare"}
+                              </button>
 
-                            </button>
-
-                          </div>
+                            </div>
 
                       </div>
                       </div>
@@ -577,9 +641,12 @@ const openComparison = () => {
           <button
             type="button"
             onClick={() => {
-              setSearch("");
-              setCategory("All");
-            }}
+                setSearch("");
+                setCategory("All");
+                setBudgetFilter("all");
+                setDurationFilter("all");
+                setSortBy("recommended");
+              }}
             className="mt-5 text-sm font-semibold text-orange-400 hover:text-orange-300"
           >
             Clear Filters

@@ -1,9 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Trip, TripStatus } from "../types/trip";
+
 import {
-  readTrips,
-  saveTrips,
-} from "../utils/tripStorage";
+  fetchTrips,
+  updateTrip as updateTripAPI,
+  deleteTrip as deleteTripAPI,
+  type Trip as ApiTrip,
+  type TripStatus as ApiTripStatus,
+} from "../services/trip.service";
+
+import {
+  fetchItinerary,
+  createItineraryItem,
+  updateItineraryItem,
+  deleteItineraryItem,
+  type ItineraryItem,
+} from "../services/itinerary.service";
+
 import PageHeader from "../components/PageHeader";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
@@ -20,93 +32,59 @@ import {
   Plane,
   ChevronDown,
   X,
+  Plus,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 
+type TripStatus = "Upcoming" | "Completed" | "Saved";
 
+type Trip = {
+  id: string;
+  name: string;
+  country: string;
+  status: TripStatus;
+  startDate: string;
+  duration: string;
+  travelers: number;
+  budget: number;
+  budgetLimit?: number;
+  image: string;
+  activities: string[];
+  itinerary: string[];
+};
 
+function mapApiTrip(apiTrip: ApiTrip): Trip {
+  const statusMap: Record<ApiTripStatus, TripStatus> = {
+    PLANNING: "Saved",
+    UPCOMING: "Upcoming",
+    COMPLETED: "Completed",
+  };
 
+  const formattedDate = apiTrip.startDate
+    ? new Date(apiTrip.startDate).toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      })
+    : "Date not selected";
 
-const initialTrips: Trip[] = [
-  {
-    id: 1,
-    name: "Manali Mountain Escape",
-    country: "India",
-    status: "Upcoming",
-    startDate: "November 18, 2026",
-    duration: "5 days",
-    travelers: 2,
-    budget: 18000,
-    image:
-      "https://images.unsplash.com/photo-1626621341517-bbf3d9990a23?w=900&q=85",
-    activities: ["Trekking", "Sightseeing", "Adventure"],
-    itinerary: [
-      "Day 1: Arrival and local sightseeing",
-      "Day 2: Solang Valley exploration",
-      "Day 3: Mountain trekking",
-      "Day 4: Local markets and cafes",
-      "Day 5: Return journey",
-    ],
-  },
-  {
-    id: 2,
-    name: "Goa Beach Holiday",
-    country: "India",
-    status: "Upcoming",
-    startDate: "December 10, 2026",
-    duration: "4 days",
-    travelers: 3,
-    budget: 25000,
-    image:
-      "https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?w=900&q=85",
-    activities: ["Beaches", "Water Sports", "Food"],
-    itinerary: [
-      "Day 1: Arrival and beach visit",
-      "Day 2: Water sports and sightseeing",
-      "Day 3: Explore local markets",
-      "Day 4: Departure",
-    ],
-  },
-  {
-    id: 3,
-    name: "Jaipur Heritage Tour",
-    country: "India",
-    status: "Completed",
-    startDate: "October 10, 2026",
-    duration: "3 days",
-    travelers: 2,
-    budget: 12000,
-    image:
-      "https://images.unsplash.com/photo-1599661046827-dacff0c0f09a?w=900&q=85",
-    activities: ["Fort Tours", "Shopping", "Local Food"],
-    itinerary: [
-      "Day 1: Amber Fort and local sightseeing",
-      "Day 2: Hawa Mahal and City Palace",
-      "Day 3: Shopping and return journey",
-    ],
-  },
-  {
-    id: 4,
-    name: "Bali Tropical Getaway",
-    country: "Indonesia",
-    status: "Saved",
-    startDate: "Date not selected",
-    duration: "7 days",
-    travelers: 2,
-    budget: 65000,
-    image:
-      "https://images.unsplash.com/photo-1537996194471-e657df975ab4?w=900&q=85",
-    activities: ["Beaches", "Temples", "Waterfalls"],
-    itinerary: [
-      "Day 1: Explore Ubud",
-      "Day 2: Visit rice terraces",
-      "Day 3: Beach exploration",
-      "Day 4: Temple visits",
-      "Day 5: Waterfall exploration",
-      "Day 6: Leisure activities",
-      "Day 7: Departure",
-    ],
-  },
-];
+  return {
+    id: apiTrip.id,
+    name: apiTrip.title,
+    country: apiTrip.country,
+    status: statusMap[apiTrip.status],
+    startDate: formattedDate,
+    duration: apiTrip.duration,
+    travelers: apiTrip.travelers,
+    budget: apiTrip.budget ?? 0,
+    budgetLimit: apiTrip.budgetLimit ?? undefined,
+    image: apiTrip.image ?? "",
+    activities: apiTrip.activities ?? [],
+    itinerary: apiTrip.itineraryText ?? [],
+  };
+}
+
 
 const filters = [
   "All Trips",
@@ -118,27 +96,80 @@ const filters = [
 type TripFilter = (typeof filters)[number];
 
 function MyTrips() {
-  const [trips, setTrips] = useState<Trip[]>(() =>
-  readTrips(initialTrips)
-);
+    const [trips, setTrips] = useState<Trip[]>([]);
 
-    useEffect(() => {
-    try {
-      saveTrips(trips);
-    } catch {
-      console.error("Unable to save trips.");
+  const [isLoading, setIsLoading] = useState(true);
+
+  const [loadError, setLoadError] = useState("");
+
+  useEffect(() => {
+    let isActive = true;
+
+    async function loadTrips() {
+      try {
+        setIsLoading(true);
+        setLoadError("");
+
+        const response = await fetchTrips();
+
+        if (isActive) {
+          setTrips(response.map(mapApiTrip));
+        }
+      } catch (error) {
+        console.error("Unable to fetch trips:", error);
+
+        if (isActive) {
+          setLoadError("Unable to load your trips. Please try again.");
+        }
+      } finally {
+        if (isActive) {
+          setIsLoading(false);
+        }
+      }
     }
-  }, [trips]);
+
+    loadTrips();
+
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
+    
   const [activeFilter, setActiveFilter] =
     useState<TripFilter>("All Trips");
   const [search, setSearch] = useState("");
-  const [expandedTrip, setExpandedTrip] = useState<number | null>(null);
+  const [expandedTrip, setExpandedTrip] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [editingTrip, setEditingTrip] = useState<Trip | null>(null);
 
-const [tripToDelete, setTripToDelete] = useState<number | null>(null);
+  const [tripToDelete, setTripToDelete] = useState<string | null>(null);
 
-const [editError, setEditError] = useState("");
+  const [editError, setEditError] = useState("");
+
+  // Itinerary management states
+  const [itineraryItems, setItineraryItems] = useState<
+    Record<string, ItineraryItem[]>
+  >({});
+
+  const [itineraryLoading, setItineraryLoading] = useState(false);
+  const [itineraryError, setItineraryError] = useState("");
+
+  const [showItineraryForm, setShowItineraryForm] = useState(false);
+
+  const [activeItineraryTrip, setActiveItineraryTrip] = useState<string | null>(
+    null
+  );
+
+  const [editingItineraryItem, setEditingItineraryItem] =
+    useState<ItineraryItem | null>(null);
+
+  const [itineraryTitle, setItineraryTitle] = useState("");
+  const [itineraryDescription, setItineraryDescription] = useState("");
+  const [itineraryLocation, setItineraryLocation] = useState("");
+  const [itineraryDate, setItineraryDate] = useState("");
+  const [itineraryStartTime, setItineraryStartTime] = useState("");
+  const [itineraryEndTime, setItineraryEndTime] = useState("");
 
   const filteredTrips = useMemo(() => {
     const query = search.toLowerCase().trim();
@@ -156,22 +187,74 @@ const [editError, setEditError] = useState("");
     });
   }, [trips, activeFilter, search]);
 
-  const updateTripStatus = (id: number, status: TripStatus) => {
+  // Automatically load itinerary when a trip is expanded
+    useEffect(() => {
+      if (!expandedTrip) return;
+
+      let isActive = true;
+
+      const loadItinerary = async () => {
+        try {
+          setItineraryLoading(true);
+          setItineraryError("");
+
+          const response = await fetchItinerary(expandedTrip);
+
+          if (isActive) {
+            setItineraryItems((previous) => ({
+              ...previous,
+              [expandedTrip]: response,
+            }));
+          }
+        } catch (error) {
+          console.error("Unable to fetch itinerary:", error);
+
+          if (isActive) {
+            setItineraryError("Unable to load itinerary. Please try again.");
+          }
+        } finally {
+          if (isActive) {
+            setItineraryLoading(false);
+          }
+        }
+      };
+
+      loadItinerary();
+
+      return () => {
+        isActive = false;
+      };
+    }, [expandedTrip]);
+  const updateTripStatus = async (
+    id: string,
+    status: TripStatus
+  ) => {
+  try {
+    const statusMap: Record<TripStatus, ApiTripStatus> = {
+      Saved: "PLANNING",
+      Upcoming: "UPCOMING",
+      Completed: "COMPLETED",
+    };
+
+    await updateTripAPI(id, {
+      status: statusMap[status],
+    });
+
     setTrips((previous) =>
       previous.map((trip) =>
         trip.id === id ? { ...trip, status } : trip
       )
     );
 
-    setMessage(
-      status === "Completed"
-        ? "Trip marked as completed in this demo."
-        : "Trip updated successfully."
-    );
-  };
+    setMessage("Trip status updated successfully!");
+  } catch (error) {
+    console.error("Unable to update trip status:", error);
+    setMessage("Unable to update trip status. Please try again.");
+  }
+};
   // Save edited trip details
 
-const saveTripEdits = () => {
+const saveTripEdits = async () => {
   if (!editingTrip) return;
 
   if (!editingTrip.name.trim()) {
@@ -185,13 +268,13 @@ const saveTripEdits = () => {
   }
 
   if (
-  editingTrip.budgetLimit !== undefined &&
-  (!Number.isFinite(editingTrip.budgetLimit) ||
-    editingTrip.budgetLimit < 0)
-) {
-  setEditError("Please enter a valid total budget.");
-  return;
-}
+    editingTrip.budgetLimit !== undefined &&
+    (!Number.isFinite(editingTrip.budgetLimit) ||
+      editingTrip.budgetLimit < 0)
+  ) {
+    setEditError("Please enter a valid total budget.");
+    return;
+  }
 
   if (
     !Number.isInteger(editingTrip.travelers) ||
@@ -201,38 +284,179 @@ const saveTripEdits = () => {
     return;
   }
 
-  setTrips((previous) =>
-    previous.map((trip) =>
-      trip.id === editingTrip.id ? editingTrip : trip
-    )
+  try {
+    const statusMap: Record<TripStatus, ApiTripStatus> = {
+      Saved: "PLANNING",
+      Upcoming: "UPCOMING",
+      Completed: "COMPLETED",
+    };
+
+    const parsedDate =
+      editingTrip.startDate === "Date not selected"
+        ? null
+        : new Date(editingTrip.startDate);
+
+    if (parsedDate && Number.isNaN(parsedDate.getTime())) {
+      setEditError("Please enter a valid start date.");
+      return;
+    }
+
+    await updateTripAPI(editingTrip.id, {
+      title: editingTrip.name.trim(),
+      travelers: editingTrip.travelers,
+      budget: editingTrip.budget,
+      budgetLimit: editingTrip.budgetLimit ?? null,
+      duration: editingTrip.duration,
+      startDate: parsedDate
+        ? parsedDate.toISOString().split("T")[0]
+        : null,
+      status: statusMap[editingTrip.status],
+    });
+
+    setTrips((previous) =>
+      previous.map((trip) =>
+        trip.id === editingTrip.id ? editingTrip : trip
+      )
     );
 
-      setEditingTrip(null);
-      setEditError("");
-
-      setMessage("Trip details updated successfully!");
+    setEditingTrip(null);
+    setEditError("");
+    setMessage("Trip details updated successfully!");
+  } catch (error) {
+    console.error("Unable to update trip:", error);
+    setEditError("Unable to update trip. Please try again.");
+  }
 };
 
   // Request deletion confirmation
 
-const removeSavedTrip = (id: number) => {
+const removeSavedTrip = (id: string) => {
   setTripToDelete(id);
 };
 
 // Confirm deletion
 
-const confirmRemoveSavedTrip = () => {
+const confirmRemoveSavedTrip = async () => {
   if (tripToDelete === null) return;
 
-  setTrips((previous) =>
-    previous.filter((trip) => trip.id !== tripToDelete)
-  );
+  try {
+    await deleteTripAPI(tripToDelete);
 
-  setExpandedTrip(null);
-  setTripToDelete(null);
+    setTrips((previous) =>
+      previous.filter((trip) => trip.id !== tripToDelete)
+    );
 
-  setMessage("Trip deleted successfully!");
+    setExpandedTrip(null);
+    setTripToDelete(null);
+
+    setMessage("Trip deleted successfully!");
+  } catch (error) {
+    console.error("Unable to delete trip:", error);
+    setMessage("Unable to delete trip. Please try again.");
+  }
 };
+    // Save a new or edited itinerary activity
+  const saveItineraryActivity = async () => {
+    if (!activeItineraryTrip) return;
+
+    if (!itineraryTitle.trim()) {
+      setItineraryError("Please enter an activity title.");
+      return;
+    }
+
+    if (!itineraryDate) {
+      setItineraryError("Please select an activity date.");
+      return;
+    }
+
+    try {
+      setItineraryLoading(true);
+      setItineraryError("");
+
+      const activityData = {
+        title: itineraryTitle.trim(),
+        description: itineraryDescription.trim() || null,
+        location: itineraryLocation.trim() || null,
+        date: new Date(`${itineraryDate}T00:00:00`).toISOString(),
+        startTime: itineraryStartTime || null,
+        endTime: itineraryEndTime || null,
+      };
+
+      if (editingItineraryItem) {
+        await updateItineraryItem(
+          activeItineraryTrip,
+          editingItineraryItem.id,
+          activityData
+        );
+      } else {
+        await createItineraryItem(
+          activeItineraryTrip,
+          activityData
+        );
+      }
+
+      // Refresh itinerary from backend
+      const updatedItems = await fetchItinerary(activeItineraryTrip);
+
+      setItineraryItems((previous) => ({
+        ...previous,
+        [activeItineraryTrip]: updatedItems,
+      }));
+
+      setShowItineraryForm(false);
+      setEditingItineraryItem(null);
+
+      setItineraryTitle("");
+      setItineraryDescription("");
+      setItineraryLocation("");
+      setItineraryDate("");
+      setItineraryStartTime("");
+      setItineraryEndTime("");
+
+      setMessage(
+        editingItineraryItem
+          ? "Activity updated successfully!"
+          : "Activity added successfully!"
+      );
+    } catch (error) {
+      console.error("Unable to save itinerary activity:", error);
+      setItineraryError("Unable to save activity. Please try again.");
+    } finally {
+      setItineraryLoading(false);
+    }
+  };
+  // Delete an itinerary activity
+    const handleDeleteItinerary = async (
+      tripId: string,
+      itemId: string
+    ) => {
+      const confirmed = window.confirm(
+        "Are you sure you want to delete this activity?"
+      );
+
+      if (!confirmed) return;
+
+      try {
+        setItineraryLoading(true);
+        setItineraryError("");
+
+        await deleteItineraryItem(tripId, itemId);
+
+        const updatedItems = await fetchItinerary(tripId);
+
+        setItineraryItems((previous) => ({
+          ...previous,
+          [tripId]: updatedItems,
+        }));
+
+        setMessage("Activity deleted successfully!");
+      } catch (error) {
+        console.error("Unable to delete activity:", error);
+        setItineraryError("Unable to delete activity. Please try again.");
+      } finally {
+        setItineraryLoading(false);
+      }
+    };
 
   const getStatusConfig = (status: TripStatus) => {
     switch (status) {
@@ -310,6 +534,24 @@ const confirmRemoveSavedTrip = () => {
         title="My Trips"
         description="Manage your upcoming adventures, revisit your previous journeys and keep track of your saved travel plans."
       />
+
+              {isLoading && (
+          <p className="my-6 text-center text-sm text-white/70">
+            Loading your trips...
+          </p>
+        )}
+
+        {loadError && (
+          <p className="my-6 text-center text-sm text-red-300">
+            {loadError}
+          </p>
+        )}
+
+        {message && (
+          <p className="my-4 text-center text-sm text-emerald-300">
+            {message}
+          </p>
+        )}
 
       {/* Trip Statistics */}
 
@@ -584,6 +826,10 @@ const confirmRemoveSavedTrip = () => {
 
             const isExpanded = expandedTrip === trip.id;
 
+            const currentItinerary = itineraryItems[trip.id] ?? [];
+
+            
+
             return (
 
               <Card
@@ -748,7 +994,15 @@ const confirmRemoveSavedTrip = () => {
                       type="button"
                       variant="secondary"
                       size="sm"
-                      onClick={() => setExpandedTrip(isExpanded ? null : trip.id)}
+                      onClick={() => {
+                          if (isExpanded) {
+                            setExpandedTrip(null);
+                            setActiveItineraryTrip(null);
+                          } else {
+                            setExpandedTrip(trip.id);
+                            setActiveItineraryTrip(trip.id);
+                          }
+                        }}
                       aria-expanded={isExpanded}
                       className="flex items-center gap-2 rounded-xl border border-white/20 px-4 py-2 text-xs text-white transition hover:border-orange-400 hover:text-orange-300"
                     >
@@ -784,45 +1038,162 @@ const confirmRemoveSavedTrip = () => {
 
                         </div>
 
-                        {/* Timeline */}
+                        {/* Backend Itinerary Activities */}
 
-                        <div className="relative space-y-5">
+                          <div className="mt-5 border-t border-white/10 pt-5">
 
-                          {trip.itinerary.map((activity, index) => (
+                            <div className="mb-5 flex items-center justify-between">
+                              <div>
+                                <h5 className="text-sm font-semibold text-white">
+                                  Planned Activities
+                                </h5>
 
-                            <div key={`${trip.id}-${index}`} className="relative flex gap-4">
+                                <p className="mt-1 text-xs text-white/50">
+                                  {currentItinerary.length} activities planned
+                                </p>
+                              </div>
 
-                              {/* Timeline Line */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveItineraryTrip(trip.id);
+                                  setEditingItineraryItem(null);
+                                  setItineraryTitle("");
+                                  setItineraryDescription("");
+                                  setItineraryLocation("");
+                                  setItineraryDate("");
+                                  setItineraryStartTime("");
+                                  setItineraryEndTime("");
+                                  setShowItineraryForm(true);
+                                }}
+                                className="flex items-center gap-2 rounded-xl bg-orange-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-orange-400"
+                              >
+                                <Plus size={15} />
+                                Add Activity
+                              </button>
+                            </div>
 
-                              {index !== trip.itinerary.length - 1 && (
-                                <div className="absolute left-[14px] top-8 h-full w-px bg-white/15" />
+                            {itineraryLoading && activeItineraryTrip === trip.id && (
+                              <p className="py-5 text-center text-sm text-white/60">
+                                Loading itinerary activities...
+                              </p>
+                            )}
+
+                            {itineraryError && activeItineraryTrip === trip.id && (
+                              <p className="py-4 text-center text-sm text-red-300">
+                                {itineraryError}
+                              </p>
+                            )}
+
+                            {!itineraryLoading &&
+                              !itineraryError &&
+                              currentItinerary.length === 0 && (
+                                <div className="rounded-xl border border-dashed border-white/20 p-6 text-center">
+                                  <CalendarDays
+                                    size={28}
+                                    className="mx-auto text-orange-400"
+                                  />
+
+                                  <p className="mt-3 text-sm text-white/70">
+                                    No activities added yet.
+                                  </p>
+
+                                  <p className="mt-1 text-xs text-white/40">
+                                    Start planning your journey by adding your first activity.
+                                  </p>
+                                </div>
                               )}
 
-                              {/* Day Indicator */}
+                            <div className="space-y-4">
 
-                              <div className="relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-orange-400/40 bg-[#173B3B] text-xs font-semibold text-orange-300">
-                                {index + 1}
-                              </div>
+                              {currentItinerary.map((item, index) => (
+                                <div
+                                  key={item.id}
+                                  className="flex gap-3 rounded-xl border border-white/10 bg-white/5 p-4"
+                                >
+                                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-orange-400/40 bg-[#173B3B] text-xs font-semibold text-orange-300">
+                                    {index + 1}
+                                  </div>
 
-                              {/* Activity Details */}
+                                  <div className="min-w-0 flex-1">
 
-                              <div className="flex-1 rounded-xl border border-white/10 bg-white/5 p-3">
+                                    <h6 className="font-semibold text-white">
+                                      {item.title}
+                                    </h6>
 
-                                <p className="text-xs font-semibold text-orange-300">
-                                  DAY {index + 1}
-                                </p>
+                                    {item.description && (
+                                      <p className="mt-1 text-xs leading-5 text-white/60">
+                                        {item.description}
+                                      </p>
+                                    )}
 
-                                <p className="mt-2 text-sm leading-5 text-white/80">
-                                  {activity.replace(/^Day \d+:\s*/, "")}
-                                </p>
+                                    <div className="mt-3 flex flex-wrap gap-3 text-xs text-white/50">
 
-                              </div>
+                                      <span className="flex items-center gap-1">
+                                        <CalendarDays size={13} />
+                                        {new Date(item.date).toLocaleDateString("en-IN")}
+                                      </span>
+
+                                      {item.location && (
+                                        <span className="flex items-center gap-1">
+                                          <MapPin size={13} />
+                                          {item.location}
+                                        </span>
+                                      )}
+
+                                      {item.startTime && (
+                                        <span className="flex items-center gap-1">
+                                          <Clock size={13} />
+                                          {item.startTime}
+                                          {item.endTime ? ` - ${item.endTime}` : ""}
+                                        </span>
+                                      )}
+                                      {/* Edit and Delete Activity Buttons */}
+
+                                        <div className="mt-4 flex gap-2">
+
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setActiveItineraryTrip(trip.id);
+                                              setEditingItineraryItem(item);
+
+                                              setItineraryTitle(item.title);
+                                              setItineraryDescription(item.description ?? "");
+                                              setItineraryLocation(item.location ?? "");
+                                              setItineraryDate(item.date.slice(0, 10));
+                                              setItineraryStartTime(item.startTime ?? "");
+                                              setItineraryEndTime(item.endTime ?? "");
+
+                                              setItineraryError("");
+                                              setShowItineraryForm(true);
+                                            }}
+                                            className="flex items-center gap-1 rounded-lg border border-white/15 px-3 py-2 text-xs text-white/70 transition hover:border-orange-400 hover:text-orange-300"
+                                          >
+                                            <Pencil size={13} />
+                                            Edit
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => handleDeleteItinerary(trip.id, item.id)}
+                                            disabled={itineraryLoading}
+                                            className="flex items-center gap-1 rounded-lg border border-red-400/20 px-3 py-2 text-xs text-red-300 transition hover:bg-red-500/10 disabled:opacity-50"
+                                          >
+                                            <Trash2 size={13} />
+                                            Delete
+                                          </button>
+
+                                        </div>
+
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
 
                             </div>
 
-                          ))}
-
-                        </div>
+                          </div>
 
                         {/* Activities */}
 
@@ -964,6 +1335,186 @@ const confirmRemoveSavedTrip = () => {
           Your trip changes are saved locally in this browser.
           They are not synchronized with an account or server.
         </p>
+
+        {/* Add/Edit Itinerary Activity Modal */}
+
+            {showItineraryForm && (
+              <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+
+                <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-white/20 bg-[#173B3B] p-6 shadow-2xl">
+
+                  {/* Modal Header */}
+
+                  <div className="mb-6 flex items-center justify-between">
+
+                    <div>
+                      <h2 className="text-xl font-bold text-white">
+                        {editingItineraryItem ? "Edit Activity" : "Add New Activity"}
+                      </h2>
+
+                      <p className="mt-1 text-xs text-white/50">
+                        Plan the activities for your upcoming journey.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowItineraryForm(false);
+                        setEditingItineraryItem(null);
+                        setItineraryError("");
+                      }}
+                      className="rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
+                    >
+                      <X size={19} />
+                    </button>
+
+                  </div>
+
+                  {/* Activity Form */}
+
+                  <div className="space-y-4">
+
+                    {/* Activity Title */}
+
+                    <div>
+                      <label className="mb-2 block text-sm text-white/70">
+                        Activity Title *
+                      </label>
+
+                      <input
+                        type="text"
+                        value={itineraryTitle}
+                        onChange={(event) => setItineraryTitle(event.target.value)}
+                        placeholder="e.g. Visit Uluwatu Temple"
+                        className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-sm text-white outline-none placeholder:text-white/30 focus:border-orange-400"
+                      />
+                    </div>
+
+                    {/* Description */}
+
+                    <div>
+                      <label className="mb-2 block text-sm text-white/70">
+                        Description
+                      </label>
+
+                      <textarea
+                        value={itineraryDescription}
+                        onChange={(event) => setItineraryDescription(event.target.value)}
+                        placeholder="Describe your activity..."
+                        rows={3}
+                        className="w-full resize-none rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-sm text-white outline-none placeholder:text-white/30 focus:border-orange-400"
+                      />
+                    </div>
+
+                    {/* Location */}
+
+                    <div>
+                      <label className="mb-2 block text-sm text-white/70">
+                        Location
+                      </label>
+
+                      <input
+                        type="text"
+                        value={itineraryLocation}
+                        onChange={(event) => setItineraryLocation(event.target.value)}
+                        placeholder="e.g. Uluwatu, Bali"
+                        className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-sm text-white outline-none placeholder:text-white/30 focus:border-orange-400"
+                      />
+                    </div>
+
+                    {/* Date */}
+
+                    <div>
+                      <label className="mb-2 block text-sm text-white/70">
+                        Activity Date *
+                      </label>
+
+                      <input
+                        type="date"
+                        value={itineraryDate}
+                        onChange={(event) => setItineraryDate(event.target.value)}
+                        className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-sm text-white outline-none focus:border-orange-400"
+                      />
+                    </div>
+
+                    {/* Time */}
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+                      <div>
+                        <label className="mb-2 block text-sm text-white/70">
+                          Start Time
+                        </label>
+
+                        <input
+                          type="time"
+                          value={itineraryStartTime}
+                          onChange={(event) => setItineraryStartTime(event.target.value)}
+                          className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-sm text-white outline-none focus:border-orange-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-2 block text-sm text-white/70">
+                          End Time
+                        </label>
+
+                        <input
+                          type="time"
+                          value={itineraryEndTime}
+                          onChange={(event) => setItineraryEndTime(event.target.value)}
+                          className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-sm text-white outline-none focus:border-orange-400"
+                        />
+                      </div>
+
+                    </div>
+
+                  </div>
+
+                  {/* Error Message */}
+
+                  {itineraryError && (
+                    <p className="mt-4 text-sm text-red-300" role="alert">
+                      {itineraryError}
+                    </p>
+                  )}
+
+                  {/* Modal Actions */}
+
+                  <div className="mt-7 flex gap-3">
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowItineraryForm(false);
+                        setEditingItineraryItem(null);
+                        setItineraryError("");
+                      }}
+                      className="flex-1 rounded-xl border border-white/20 py-3 text-sm text-white/70 transition hover:bg-white/10"
+                    >
+                      Cancel
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={saveItineraryActivity}
+                      disabled={itineraryLoading}
+                      className="flex-1 rounded-xl bg-orange-500 py-3 text-sm font-semibold text-white transition hover:bg-orange-400 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {itineraryLoading
+                        ? "Saving..."
+                        : editingItineraryItem
+                          ? "Update Activity"
+                          : "Save Activity"}
+                    </button>
+
+                  </div>
+
+                </div>
+
+              </div>
+            )}
 
       {/* Edit Trip Modal */}
 
